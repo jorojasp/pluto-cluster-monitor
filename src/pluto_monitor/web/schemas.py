@@ -23,4 +23,5 @@ class StartRequest(BaseModel):
     tone_frequency_hz: Optional[float] = None
     sps: Optional[int] = None
     data_bits: Optional[int] = None
+    users: Optional[int] = None
     update_period_s: Optional[float] = None

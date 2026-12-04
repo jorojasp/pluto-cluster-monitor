@@ -162,6 +162,8 @@ class RxNode:
         self.active_config = copy.deepcopy(config)
         self.node_id = str(config["node"]["id"])
         self.group = str(config["node"]["group"])
+        # User number of this group in multiple-access modes.
+        self.user = int(config["node"].get("user", 1))
 
         net = config["network"]
         self.metrics_client = UdpJsonClient(
@@ -304,7 +306,7 @@ class RxNode:
         started = time.monotonic()
         try:
             result = acquire_once(
-                groups={self.group: {"radio_ids": list(self.receivers)}},
+                groups={self.group: {"radio_ids": list(self.receivers), "user": self.user}},
                 receivers=self.receivers,
                 mode=str(self.active_config["app"]["mode"]),
                 rf_config=self.active_config["rf"],

@@ -3,6 +3,9 @@
 A mode knows how to build its cyclic TX waveform, how many samples a receiver
 must capture, and how to measure a capture. The rest of the application only
 uses this interface, so a new mode is added here and nowhere else.
+
+measure() receives the user number of the receiving group (from 1). Only
+multiple-access modes use it; the others receive the same signal everywhere.
 """
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from pluto_monitor.dsp import ofdm, single_carrier
+from pluto_monitor.dsp import ofdm, single_carrier, tdma
 from pluto_monitor.dsp.sinewave import build_tone, compute_sinewave_detailed_metrics
 
 
@@ -20,17 +23,20 @@ class Mode(Protocol):
     name: str
     # Interface control group shown for this mode: "tone", "digital" or "ofdm".
     controls: str
+    # Multiple-access modes serve several users with different data.
+    multiuser: bool
 
     def validate(self, rf: dict[str, Any]) -> None: ...
     def build_waveform(self, rf: dict[str, Any]) -> np.ndarray: ...
     def capture_samples(self, rf: dict[str, Any]) -> int: ...
-    def measure(self, iq: np.ndarray, rf: dict[str, Any]) -> dict[str, Any]: ...
+    def measure(self, iq: np.ndarray, rf: dict[str, Any], user: int = 1) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True)
 class SineWaveMode:
     name: str = "SineWave"
     controls: str = "tone"
+    multiuser: bool = False
 
     def validate(self, rf: dict[str, Any]) -> None:
         if abs(float(rf["tone_frequency_hz"])) >= float(rf["sample_rate_hz"]) / 2:
@@ -46,7 +52,7 @@ class SineWaveMode:
     def capture_samples(self, rf: dict[str, Any]) -> int:
         return int(rf["samples_per_frame"])
 
-    def measure(self, iq: np.ndarray, rf: dict[str, Any]) -> dict[str, float]:
+    def measure(self, iq: np.ndarray, rf: dict[str, Any], user: int = 1) -> dict[str, float]:
         return compute_sinewave_detailed_metrics(
             iq,
             sample_rate_hz=float(rf["sample_rate_hz"]),
@@ -58,6 +64,7 @@ class SineWaveMode:
 class SingleCarrierMode:
     modulation: single_carrier.Modulation
     controls: str = "digital"
+    multiuser: bool = False
 
     @property
     def name(self) -> str:
@@ -80,7 +87,7 @@ class SingleCarrierMode:
         )
         return max(int(rf["samples_per_frame"]), 2 * frame + 16)
 
-    def measure(self, iq: np.ndarray, rf: dict[str, Any]) -> dict[str, float]:
+    def measure(self, iq: np.ndarray, rf: dict[str, Any], user: int = 1) -> dict[str, float]:
         return single_carrier.analyze(
             self.modulation,
             iq,
@@ -103,6 +110,7 @@ def ofdm_frame(modulation: single_carrier.Modulation, data_bits: int) -> ofdm.Of
 class OfdmMode:
     modulation: single_carrier.Modulation
     controls: str = "ofdm"
+    multiuser: bool = False
 
     @property
     def name(self) -> str:
@@ -112,9 +120,7 @@ class OfdmMode:
         return ofdm_frame(self.modulation, int(rf["data_bits"]))
 
     def validate(self, rf: dict[str, Any]) -> None:
-        bits = int(rf["data_bits"])
-        if bits % 8 or not 8 <= bits <= MAX_OFDM_BITS:
-            raise ValueError(f"data_bits must be a multiple of 8 up to {MAX_OFDM_BITS} for OFDM")
+        _validate_ofdm_bits(rf)
 
     def build_waveform(self, rf: dict[str, Any]) -> np.ndarray:
         return self._frame(rf).waveform()
@@ -122,8 +128,54 @@ class OfdmMode:
     def capture_samples(self, rf: dict[str, Any]) -> int:
         return max(int(rf["samples_per_frame"]), 2 * self._frame(rf).samples + 16)
 
-    def measure(self, iq: np.ndarray, rf: dict[str, Any]) -> dict[str, Any]:
+    def measure(self, iq: np.ndarray, rf: dict[str, Any], user: int = 1) -> dict[str, Any]:
         return ofdm.analyze(self._frame(rf), iq, float(rf["sample_rate_hz"]))
+
+
+def _validate_ofdm_bits(rf: dict[str, Any]) -> None:
+    bits = int(rf["data_bits"])
+    if bits % 8 or not 8 <= bits <= MAX_OFDM_BITS:
+        raise ValueError(f"data_bits must be a multiple of 8 up to {MAX_OFDM_BITS} for OFDM")
+
+
+DEFAULT_USERS = 2
+
+
+@lru_cache(maxsize=8)
+def tdma_frame(modulation: single_carrier.Modulation, data_bits: int, users: int) -> tdma.TdmaFrame:
+    return tdma.TdmaFrame(modulation, data_bits, users)
+
+
+@dataclass(frozen=True)
+class TdmaMode:
+    """Downlink TDMA: one OFDM slot per user, rf["users"] users (default 2)."""
+
+    modulation: single_carrier.Modulation
+    controls: str = "ofdm"
+    multiuser: bool = True
+
+    @property
+    def name(self) -> str:
+        return f"TDMA-{self.modulation.name}"
+
+    def _frame(self, rf: dict[str, Any]) -> tdma.TdmaFrame:
+        users = int(rf.get("users", DEFAULT_USERS))
+        return tdma_frame(self.modulation, int(rf["data_bits"]), users)
+
+    def validate(self, rf: dict[str, Any]) -> None:
+        _validate_ofdm_bits(rf)
+        users = int(rf.get("users", DEFAULT_USERS))
+        if not 1 <= users <= tdma.MAX_USERS:
+            raise ValueError(f"users must be between 1 and {tdma.MAX_USERS} for TDMA")
+
+    def build_waveform(self, rf: dict[str, Any]) -> np.ndarray:
+        return self._frame(rf).waveform()
+
+    def capture_samples(self, rf: dict[str, Any]) -> int:
+        return max(int(rf["samples_per_frame"]), self._frame(rf).capture_samples)
+
+    def measure(self, iq: np.ndarray, rf: dict[str, Any], user: int = 1) -> dict[str, Any]:
+        return tdma.analyze(self._frame(rf), iq, float(rf["sample_rate_hz"]), user)
 
 
 MODES: dict[str, Mode] = {
@@ -135,6 +187,8 @@ MODES: dict[str, Mode] = {
         SingleCarrierMode(single_carrier.QAM16),
         OfdmMode(single_carrier.QPSK),
         OfdmMode(single_carrier.QAM16),
+        TdmaMode(single_carrier.QPSK),
+        TdmaMode(single_carrier.QAM16),
     )
 }
 

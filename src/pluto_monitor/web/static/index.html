@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Pluto Cluster Monitor</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261015-3" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261203-2" />
 </head>
 <body>
   <header>
@@ -91,6 +91,24 @@
     </section>
 
     <section class="content-col">
+      <div class="panel" id="users-panel" hidden>
+        <h2>Users (multiple access)</h2>
+        <p class="chart-note">Each receiving group is one user. Statistics over the last 50 frames of each radio; a frame without a detected slot counts as lost. Throughput is the user's payload per superframe, the rate it really gets while sharing the channel.</p>
+        <h3 class="chart-note">Superframe: one slot per user, with the last frame of each radio</h3>
+        <div class="superframe" id="superframe"></div>
+        <div class="kpi-row" id="user-kpis"></div>
+        <div class="users-grid" id="users-grid"></div>
+        <h3 class="chart-note">Throughput per user and sum rate (kb/s, mean over the window)</h3>
+        <canvas id="chart-users" width="600" height="220"></canvas>
+        <div class="legend" id="legend-users"></div>
+      </div>
+
+      <div class="panel" id="constellation-panel" hidden>
+        <h2>Constellation</h2>
+        <p class="chart-note">Equalized received payload symbols of the last 3 frames per radio (newest brightest; up to 256 per frame), after carrier, phase and channel correction. Rings mark the ideal points. In TDMA each radio shows its own slot. Shown live only, not saved in the session log.</p>
+        <div class="constellation-grid" id="constellation-grid"></div>
+      </div>
+
       <div class="panel">
         <h2>Groups</h2>
         <div class="overall-banner" id="overall-banner">No data yet.</div>
@@ -119,6 +137,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=20261124-4"></script>
+  <script src="/static/app.js?v=20261203-2"></script>
 </body>
 </html>

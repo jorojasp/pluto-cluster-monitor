@@ -16,6 +16,7 @@ from pluto_monitor.services.acquisition import (
     REPORTED_LISTS,
     AcquisitionResult,
     acquire_once,
+    with_users,
 )
 from pluto_monitor.services.iq_recorder import recorder_from_config
 from pluto_monitor.services.local_radios import build_receivers, build_transmitter
@@ -292,10 +293,9 @@ class AcquisitionService:
             receivers = dict(self._receivers)
             mode = self._mode
 
-        acquisition_groups = {
-            group_name: {"radio_ids": uris}
-            for group_name, uris in resolved_groups.items()
-        }
+        acquisition_groups = with_users(
+            resolved_groups, config.get("clusters", {}).get("groups")
+        )
         update_period_s = float(config["app"]["update_period_s"])
 
         while not self._stop_event.is_set():

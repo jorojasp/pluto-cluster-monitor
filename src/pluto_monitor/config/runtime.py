@@ -8,7 +8,9 @@ from typing import Any
 from pluto_monitor.dsp.modes import get_mode
 
 APP_FIELDS = {"mode", "update_period_s", "transmit_enabled"}
-RF_INT_FIELDS = {"center_frequency_hz", "sample_rate_hz", "samples_per_frame", "sps", "data_bits"}
+RF_INT_FIELDS = {
+    "center_frequency_hz", "sample_rate_hz", "samples_per_frame", "sps", "data_bits", "users",
+}
 RF_FLOAT_FIELDS = {"rx_gain_db", "tx_gain_db", "tone_frequency_hz"}
 
 # ADALM-Pluto limits (AD9363 tuning range, libiio sample rates and gains).
@@ -18,6 +20,7 @@ _LIMITS = {
     "samples_per_frame": (64, 2**20),
     "sps": (1, 64),
     "data_bits": (1, 2**16),
+    "users": (1, 8),
     "rx_gain_db": (-3, 71),
     "tx_gain_db": (-89.75, 0),
 }

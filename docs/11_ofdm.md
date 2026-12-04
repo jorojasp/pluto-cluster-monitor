@@ -2,7 +2,10 @@
 
 Implemented in `dsp/ofdm.py` (frame and receiver), `dsp/fec.py` (code and CRC) and
 `dsp/channel.py` (simulated channel). Modes `OFDM-QPSK` and `OFDM-16QAM` are in the
-mode registry. **Only simulated so far**; over-the-air validation is pending.
+mode registry. Simulated, plus one initial over-the-air run (1 TX, 1 RX on one PC,
+2026-11-24, 1 MS/s, 4096 bits, moving receiver, distance not recorded): the CRC
+passed from about 4 dB SNR (QPSK) and 8-10 dB (16QAM). Static runs at a fixed
+distance and the recommended 2 MS/s are still pending.
 
 ## Parameters and reasons
 
@@ -20,7 +23,8 @@ with a 2 MHz instead of a 20 MHz bandwidth. `sps` does not apply.
 
 ## Receiver
 
-STF autocorrelation (coarse timing and offset), LTF correlation (exact timing and
+STF autocorrelation (coarse timing and offset; if the strongest preamble starts too
+late for a complete frame, the next two candidates are tried), LTF correlation (exact timing and
 fine offset), LMMSE channel estimate, pilot tracking of phase and sample clock,
 soft demapping, Viterbi and CRC. The known payload is used only to count errors and
 to report SNR, never to decode.

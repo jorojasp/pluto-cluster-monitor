@@ -20,12 +20,16 @@ metrics and a periodically refreshed hardware inventory. Add radios to the
 appropriate receiver config to expand a group; throughput and power delivery
 must then be checked experimentally.
 
-SineWave, BPSK, QPSK, 16QAM and [coded OFDM](docs/11_ofdm.md) have TX/RX code paths
+SineWave, BPSK, QPSK, 16QAM, [coded OFDM](docs/11_ofdm.md) and the
+[TDMA downlink](docs/12_tdma.md) (one TX, one OFDM slot per user) have TX/RX code paths
 and synthetic tests. The
 digital modes also report BER. All nodes must run the same version, because the
 payload and frame layout are shared.
-**Only SineWave has completed the current physical gain/proximity checks.**
-Digital modulation validation on this distributed hardware remains pending.
+On the Raspberry Pi setup only SineWave has completed the physical gain/proximity
+checks. With radios on one PC (1 TX, 1 RX), BPSK, QPSK, 16QAM and OFDM had an
+initial over-the-air run on 2026-11-24; static fixed-distance runs are pending.
+TDMA is only simulated so far. In TDMA each receiver group is one user
+(`clusters.groups.<G>.user`, default A = 1, B = 2).
 
 Radios attached to one PC can be used in two ways with `configs/default.yaml`:
 `scripts/run_local.py` (console and Matplotlib) or `scripts/run_web.py` (browser).
@@ -143,3 +147,4 @@ Set `runtime.save_iq: true` to keep raw captures under `data/raw/` (local modes)
 9. [Raspberry Pi setup and recovery](docs/09_raspberry_pi_setup.md)
 10. [PC installation on Linux and Windows](docs/10_pc_installation.md)
 11. [Coded OFDM](docs/11_ofdm.md)
+12. [TDMA downlink](docs/12_tdma.md)

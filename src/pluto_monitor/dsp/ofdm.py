@@ -3,6 +3,8 @@
 Frame: short training field (STF), long training field (LTF) and data symbols.
 64 subcarriers, 16-sample cyclic prefix, 48 data and 4 pilot subcarriers, null
 DC. The payload is fixed and known, so BER is measured before and after FEC.
+A frame addressed to a user (TDMA slot) adds one header symbol after the
+preamble that carries the user number.
 """
 from __future__ import annotations
 
@@ -10,11 +12,15 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
+import zlib
+
 import numpy as np
 from scipy import signal
 
 from pluto_monitor.dsp import fec
-from pluto_monitor.dsp.single_carrier import Modulation, payload_bits
+from pluto_monitor.dsp.single_carrier import (
+    BPSK, PAYLOAD_SEED, Modulation, constellation_points, evm_pct, payload_bits,
+)
 
 N_FFT = 64
 N_CP = 16
@@ -68,26 +74,64 @@ def _channel_prior() -> np.ndarray:
 
 _PRIOR = _channel_prior()
 
+# Header: 8-bit user number, 8-bit check and 2 spare bits. With the code tail
+# this fills exactly one BPSK OFDM symbol (48 coded bits).
+HEADER_BITS = 18
+MAX_USER = 255
+
+
+def header_bits(user: int) -> np.ndarray:
+    check = zlib.crc32(bytes([user])) & 0xFF
+    word = (user << 10) | (check << 2)
+    return ((word >> np.arange(HEADER_BITS)[::-1]) & 1).astype(np.int8)
+
+
+def header_symbol(user: int) -> np.ndarray:
+    return BPSK.modulate(fec.encode(header_bits(user)))
+
+
+assert header_symbol(1).size == DATA.size
+
 
 @dataclass(frozen=True, eq=False)
 class OfdmFrame:
-    """Everything both ends know about a frame."""
+    """Everything both ends know about a frame.
+
+    user 0 is a plain frame. Users 1 and above get a header symbol with their
+    number and a payload of their own, so a receiver can tell slots apart.
+    """
 
     modulation: Modulation
     data_bits: int
+    user: int = 0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.user <= MAX_USER:
+            raise ValueError(f"user must be between 0 and {MAX_USER}")
 
     @cached_property
     def message(self) -> np.ndarray:
-        return fec.append_crc(payload_bits(self.data_bits))
+        if not self.user:
+            return fec.append_crc(payload_bits(self.data_bits))
+        rng = np.random.default_rng(PAYLOAD_SEED + self.user)
+        return fec.append_crc(rng.integers(0, 2, size=self.data_bits, dtype=np.int8))
 
     @property
     def bits_per_symbol(self) -> int:
         return DATA.size * self.modulation.bits_per_symbol
 
     @property
-    def symbols(self) -> int:
+    def header_symbols(self) -> int:
+        return 1 if self.user else 0
+
+    @property
+    def data_symbols(self) -> int:
         coded = fec.coded_length(self.data_bits + fec.CRC_BITS)
         return -(-coded // self.bits_per_symbol)
+
+    @property
+    def symbols(self) -> int:
+        return self.header_symbols + self.data_symbols
 
     @property
     def samples(self) -> int:
@@ -97,7 +141,7 @@ class OfdmFrame:
     def coded(self) -> np.ndarray:
         """Coded bits padded with known bits to whole OFDM symbols."""
         bits = fec.encode(self.message)
-        padding = payload_bits(self.symbols * self.bits_per_symbol - bits.size)
+        padding = payload_bits(self.data_symbols * self.bits_per_symbol - bits.size)
         return np.concatenate([bits, padding])
 
     @cached_property
@@ -110,18 +154,26 @@ class OfdmFrame:
 
     @cached_property
     def pilots(self) -> np.ndarray:
-        """Pilot values (symbol, pilot) with a pseudo-random sign per symbol."""
+        """Pilot values (symbol, pilot) with a pseudo-random sign per symbol.
+
+        The header symbol always has sign +1, so it can be read before the
+        receiver knows which frame it belongs to.
+        """
         signs = 1.0 - 2.0 * np.random.default_rng(127).integers(0, 2, self.symbols)
+        signs[: self.header_symbols] = 1.0
         return signs[:, None] * _PILOT_VALUES
 
     @cached_property
     def data(self) -> np.ndarray:
-        return self.modulation.modulate(self.transmitted_bits).reshape(self.symbols, DATA.size)
+        symbols = self.modulation.modulate(self.transmitted_bits)
+        return symbols.reshape(self.data_symbols, DATA.size)
 
     @cached_property
     def grid(self) -> np.ndarray:
         values = np.empty((self.symbols, USED.size), dtype=np.complex128)
-        values[:, _DATA_IN_USED] = self.data
+        values[self.header_symbols :, _DATA_IN_USED] = self.data
+        if self.header_symbols:
+            values[0, _DATA_IN_USED] = header_symbol(self.user)
         values[:, _PILOT_IN_USED] = self.pilots
         return values
 
@@ -136,6 +188,11 @@ def papr_db(waveform: np.ndarray) -> float:
     return float(10 * np.log10(power.max() / power.mean()))
 
 
+# Candidate preambles tried before giving up: the strongest one may start
+# just after the last position where a whole frame still fits.
+MAX_CANDIDATES = 3
+
+
 def _detect(iq: np.ndarray, last_start: int) -> tuple[int, float] | None:
     """Return (preamble start, CFO in cycles per sample), or None."""
     lag, window = 16, STF_LEN - 16
@@ -146,13 +203,20 @@ def _detect(iq: np.ndarray, last_start: int) -> tuple[int, float] | None:
     early = signal.fftconvolve(energy[:-lag], ones, mode="valid")
     late = signal.fftconvolve(energy[lag:], ones, mode="valid")
     metric = np.abs(corr) ** 2 / np.maximum(early * late, EPS)
-    metric = metric[: last_start + 1]
-    coarse = int(np.argmax(metric))
-    if metric[coarse] < MIN_STF_METRIC:
-        return None
-    cfo = float(np.angle(corr[coarse]) / (2 * np.pi * lag))
+    metric = metric[: last_start + 1].copy()
+    for _ in range(MAX_CANDIDATES):
+        coarse = int(np.argmax(metric))
+        if metric[coarse] < MIN_STF_METRIC:
+            return None
+        found = _refine(iq, coarse, float(np.angle(corr[coarse]) / (2 * np.pi * lag)), last_start)
+        if found is not None:
+            return found
+        metric[max(coarse - STF_LEN, 0) : coarse + STF_LEN] = 0.0
+    return None
 
-    # Exact timing from both LTF copies around the expected position.
+
+def _refine(iq: np.ndarray, coarse: int, cfo: float, last_start: int) -> tuple[int, float] | None:
+    """Exact timing from both LTF copies around the expected position."""
     expected = coarse + STF_LEN + 32
     begin = max(expected - 64, 0)
     part = iq[begin : expected + 64 + 2 * N_FFT]
@@ -226,7 +290,7 @@ def soft_bits(
     return (llr / np.broadcast_to(noise, symbols.shape)[:, None]).ravel()
 
 
-def _empty(total: float) -> dict[str, Any]:
+def empty_result(total: float) -> dict[str, Any]:
     nan = float("nan")
     known = np.isfinite(total)
     return {
@@ -237,32 +301,65 @@ def _empty(total: float) -> dict[str, Any]:
     }
 
 
-def analyze(frame: OfdmFrame, iq: np.ndarray, sample_rate_hz: float) -> dict[str, Any]:
-    """Receive one frame.
-
-    ber: hard decisions before FEC. ber_coded: payload after FEC. frame_ok: 1
-    when the CRC matches, so its mean over frames is 1 - BLER. throughput_bps:
-    payload rate of this frame, 0 when the CRC fails. csi_db, csi_phase and
-    snr_per_subcarrier_db follow `USED`.
-    """
+def prepare(iq: np.ndarray) -> tuple[float, np.ndarray | None]:
+    """Total power and the capture without its mean (None if unusable)."""
     iq = np.asarray(iq, dtype=np.complex128).ravel()
     if iq.size == 0 or not np.all(np.isfinite(iq)):
-        return _empty(float("nan"))
+        return float("nan"), None
     total = float(np.mean(np.abs(iq) ** 2))
-    result = _empty(total)
-    last_start = iq.size - frame.samples
-    if last_start < 0 or total <= EPS:
-        return result
-    centered = iq - np.mean(iq)  # the DC subcarrier carries no data
-    found = _detect(centered, last_start)
-    if found is None:
-        return result
-    start, cfo = found
-    centered = centered * np.exp(-2j * np.pi * cfo * np.arange(iq.size))
+    if total <= EPS:
+        return total, None
+    return total, iq - np.mean(iq)  # the DC subcarrier carries no data
 
-    channel, noise = _estimate_channel(centered, start)
+
+def detect(centered: np.ndarray, last_start: int) -> tuple[int, float] | None:
+    """Strongest preamble starting at or before last_start: (start, CFO in cycles per sample)."""
+    if last_start < 0:
+        return None
+    return _detect(centered, last_start)
+
+
+def derotate(centered: np.ndarray, cfo: float) -> np.ndarray:
+    return centered * np.exp(-2j * np.pi * cfo * np.arange(centered.size))
+
+
+def read_header(corrected: np.ndarray, start: int) -> int | None:
+    """User number in the header after the preamble at start, None if it fails the check.
+
+    corrected must already be free of the carrier offset.
+    """
+    channel, noise = _estimate_channel(corrected, start)
+    spectrum = _spectrum(corrected, start + PREAMBLE_LEN + N_CP)
+    pilots = spectrum[_PILOT_IN_USED] * np.conj(channel[_PILOT_IN_USED] * _PILOT_VALUES)
+    spectrum = spectrum * np.exp(-1j * np.angle(pilots.sum()))
+    data_channel = channel[_DATA_IN_USED]
+    safe = np.where(np.abs(data_channel) > EPS, data_channel, EPS)
+    variance = noise / np.maximum(np.abs(data_channel) ** 2, EPS)
+    llr = soft_bits(spectrum[_DATA_IN_USED] / safe, BPSK, variance)
+    bits = fec.decode(llr)
+    user = int(bits[:8] @ (1 << np.arange(8)[::-1]))
+    return user if np.array_equal(bits, header_bits(user)) else None
+
+
+def demodulate(
+    frame: OfdmFrame,
+    corrected: np.ndarray,
+    start: int,
+    cfo: float,
+    total: float,
+    sample_rate_hz: float,
+    period_samples: int | None = None,
+) -> dict[str, Any]:
+    """Decode the frame whose preamble starts at start.
+
+    corrected must be free of the carrier offset cfo (cycles per sample).
+    period_samples is how often this frame repeats (default: its length); the
+    throughput is its payload over that time.
+    """
+    result = empty_result(total)
+    channel, noise = _estimate_channel(corrected, start)
     first = start + PREAMBLE_LEN + N_CP
-    grid = np.array([_spectrum(centered, first + s * SYMBOL) for s in range(frame.symbols)])
+    grid = np.array([_spectrum(corrected, first + s * SYMBOL) for s in range(frame.symbols)])
     phase = _track(grid, channel, frame.pilots)
     grid = grid * np.exp(-1j * phase)
 
@@ -272,17 +369,18 @@ def analyze(frame: OfdmFrame, iq: np.ndarray, sample_rate_hz: float) -> dict[str
     snr = float(wanted.mean() / max(noise_k.mean(), EPS))
     # The receiver itself only uses the preamble noise estimate.
     data_channel = channel[_DATA_IN_USED]
-    equalized = grid[:, _DATA_IN_USED] / np.where(np.abs(data_channel) > EPS, data_channel, EPS)
+    received = grid[frame.header_symbols :, _DATA_IN_USED]
+    equalized = received / np.where(np.abs(data_channel) > EPS, data_channel, EPS)
     variance = noise / np.maximum(np.abs(data_channel) ** 2, EPS)
     llr = soft_bits(
-        equalized.ravel(), frame.modulation, np.tile(variance, frame.symbols)
+        equalized.ravel(), frame.modulation, np.tile(variance, frame.data_symbols)
     )
     hard = (llr < 0).astype(np.int8)
     restored = np.empty_like(llr)
     restored[frame.permutation] = llr
     decoded = fec.decode(restored[: fec.coded_length(frame.message.size)])
     ok = fec.check_crc(decoded)
-    duration = frame.samples / sample_rate_hz
+    duration = (period_samples or frame.samples) / sample_rate_hz
     tone = float(np.polyfit(np.arange(phase.shape[0]), phase.mean(axis=1), 1)[0]) if phase.shape[0] > 1 else 0.0
     result.update(
         noise_power=total / (1 + snr),
@@ -298,5 +396,25 @@ def analyze(frame: OfdmFrame, iq: np.ndarray, sample_rate_hz: float) -> dict[str
         snr_per_subcarrier_db=(
             10 * np.log10(np.maximum(wanted, EPS) / np.maximum(noise_k, EPS))
         ).round(2).tolist(),
+        evm_pct=evm_pct(equalized, frame.data),
+        constellation=constellation_points(equalized),
     )
     return result
+
+
+def analyze(frame: OfdmFrame, iq: np.ndarray, sample_rate_hz: float) -> dict[str, Any]:
+    """Receive one frame.
+
+    ber: hard decisions before FEC. ber_coded: payload after FEC. frame_ok: 1
+    when the CRC matches, so its mean over frames is 1 - BLER. throughput_bps:
+    payload rate of this frame, 0 when the CRC fails. csi_db, csi_phase and
+    snr_per_subcarrier_db follow `USED`.
+    """
+    total, centered = prepare(iq)
+    if centered is None:
+        return empty_result(total)
+    found = detect(centered, centered.size - frame.samples)
+    if found is None:
+        return empty_result(total)
+    start, cfo = found
+    return demodulate(frame, derotate(centered, cfo), start, cfo, total, sample_rate_hz)

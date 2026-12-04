@@ -7,6 +7,19 @@ from pathlib import Path
 from typing import Any
 
 
+# Shown live only; too large to keep for every frame.
+LIVE_ONLY = frozenset({"constellation"})
+
+
+def without_live_only(value: Any) -> Any:
+    """Copy of a record without the live-only fields, at any depth."""
+    if isinstance(value, dict):
+        return {k: without_live_only(v) for k, v in value.items() if k not in LIVE_ONLY}
+    if isinstance(value, list):
+        return [without_live_only(v) for v in value]
+    return value
+
+
 class SessionLog:
     """One JSONL file per measurement session. Not thread safe by itself."""
 
@@ -35,7 +48,7 @@ class SessionLog:
         if self._stream is None:
             return
         try:
-            self._stream.write(json.dumps(record, allow_nan=False) + "\n")
+            self._stream.write(json.dumps(without_live_only(record), allow_nan=False) + "\n")
             self._stream.flush()
         except (OSError, ValueError) as exc:
             print(f"Session logging failed: {exc}")

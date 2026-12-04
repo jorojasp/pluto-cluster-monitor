@@ -81,6 +81,24 @@ def rrc_filter(sps: int, span: int = RRC_SPAN, beta: float = RRC_BETA) -> np.nda
     return h / np.sqrt(np.sum(h**2))
 
 
+# Received symbols shown in the dashboard's constellation diagram.
+CONSTELLATION_POINTS = 256
+
+
+def constellation_points(symbols: np.ndarray, limit: int = CONSTELLATION_POINTS) -> list[list[float]]:
+    """Evenly spaced subset of equalized symbols as [[I, Q], ...] for display."""
+    symbols = np.asarray(symbols).ravel()
+    if symbols.size > limit:
+        symbols = symbols[np.linspace(0, symbols.size - 1, limit).astype(int)]
+    return np.round(np.stack([symbols.real, symbols.imag], axis=1), 3).tolist()
+
+
+def evm_pct(received: np.ndarray, reference: np.ndarray) -> float:
+    """RMS error vector magnitude relative to the ideal symbols, in percent."""
+    error = np.mean(np.abs(received - reference) ** 2)
+    return float(100 * np.sqrt(error / max(float(np.mean(np.abs(reference) ** 2)), EPS)))
+
+
 def payload_bits(data_bits: int) -> np.ndarray:
     return np.random.default_rng(PAYLOAD_SEED).integers(0, 2, size=data_bits, dtype=np.int8)
 
@@ -309,5 +327,7 @@ def analyze(
         snr_db=float(10 * np.log10(max(wanted, EPS) / max(error, EPS))),
         ber=float(np.mean(mod.demodulate(payload) != bits)),
         cfo_hz=float(cfo + residual * sample_rate_hz / (2 * np.pi * sps)),
+        evm_pct=evm_pct(payload, reference),
+        constellation=constellation_points(payload),
     )
     return result

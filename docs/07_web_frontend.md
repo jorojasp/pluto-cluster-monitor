@@ -45,6 +45,34 @@ Settings are applied on Start. The frontend disables configuration controls
 while active. With Enable transmitter unchecked, Start acquires only the
 background; the TX remains off. Radio serials/group wiring stay in YAML.
 
+## Multiple-access view
+
+When the radios report a user number (TDMA modes), a **Users** panel appears above
+the groups. It is computed in the browser from the normal metrics, so the API,
+the session logs and the Raspberry Pi path are unchanged:
+
+- Superframe strip: one slot per user with the outcome of the last frame of each
+  radio (CRC ok, CRC failed, slot not identified, no slot).
+- Sum rate and minimum-user throughput.
+- One card per user over the last 50 frames of each radio: CRC pass rate
+  (1 - BLER), throughput, median SNR, BER before and after FEC, slots identified.
+  Frames without a detected slot count as lost. Radios of the same user are averaged.
+- Chart of each user's throughput and the sum rate over time (window mean, kb/s).
+
+The group tables also show the CRC result and the user number of each radio.
+
+## Constellation
+
+Digital modes (BPSK, QPSK, 16QAM, OFDM and TDMA) show one constellation diagram per
+radio: up to 256 equalized payload symbols per frame (after carrier, phase and
+channel correction) of the last 3 frames, with the ideal points as rings, and the
+EVM (`evm_pct`, RMS error against the ideal symbols, also saved in the logs). In
+TDMA each radio shows its own slot. The symbols travel only in the live snapshot
+and the WebSocket (and in the UDP metrics of the Raspberry Pi nodes, about 4 kB per
+radio); `SessionLog` drops them so session files stay small.
+The window resets with every new session; it is a live view, and thesis numbers
+should come from the session logs.
+
 ## Charts and persistence
 
 Charts use acquisition timestamps, not WebSocket message count. Repeated

@@ -2,6 +2,7 @@ node:
   id: rxpi1
   role: receiver
   group: A
+  user: 1  # user number in multiple-access modes (TDMA)
 
 app:
   mode: SineWave

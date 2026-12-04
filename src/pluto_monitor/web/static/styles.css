@@ -268,3 +268,87 @@ canvas {
 
 .tx-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .tx-toggle input { width: auto; }
+
+[hidden] { display: none !important; }
+
+/* Multiple access */
+.superframe { display: flex; gap: 4px; margin-bottom: 14px; }
+.slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.slot strong { width: 100%; }
+.state { padding: 1px 7px; border-radius: 999px; font-size: 11px; }
+.state.ok { background: var(--green); color: #06210f; }
+.state.crc { background: var(--red); color: #2b0a09; }
+.state.unidentified { background: var(--amber); color: #2b1d02; }
+.state.missed { background: var(--panel-border); color: var(--muted); }
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: #0c111c;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+}
+.kpi span, .kpi em { color: var(--muted); font-size: 12px; font-style: normal; }
+.kpi strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+
+.users-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.user-card {
+  padding: 12px;
+  background: #0c111c;
+  border: 1px solid var(--panel-border);
+  border-top: 3px solid;
+  border-radius: 8px;
+}
+.user-card h3 { margin: 0 0 2px; font-size: 15px; }
+.user-card .group-summary { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.pass-bar { height: 6px; background: var(--panel-border); border-radius: 3px; overflow: hidden; margin-bottom: 8px; }
+.pass-bar > div { height: 100%; }
+.user-card dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.user-card dt { color: var(--muted); }
+.user-card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.badge.user { color: #0f1420; }
+
+/* Group tables must fit two cards side by side. */
+.group-card { min-width: 0; overflow-x: auto; }
+.group-card td:first-child { overflow-wrap: anywhere; min-width: 120px; }
+.group-card td:first-child .badge { white-space: nowrap; }
+
+/* Constellation */
+.constellation-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 280px));
+  gap: 12px;
+}
+.constellation-card h3 { margin: 0 0 6px; font-size: 14px; }
+.constellation-card canvas { height: auto; aspect-ratio: 1; }
+.constellation-card .group-summary { font-size: 12px; color: var(--muted); margin-top: 6px; }

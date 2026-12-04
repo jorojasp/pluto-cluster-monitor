@@ -10,7 +10,7 @@ from pluto_monitor.hardware.factory import close_receivers
 from pluto_monitor.hardware.receiver import PlutoReceiver
 from pluto_monitor.hardware.transmitter import PlutoTransmitter
 from pluto_monitor.models.history import MetricHistory
-from pluto_monitor.services.acquisition import AcquisitionResult, acquire_once
+from pluto_monitor.services.acquisition import AcquisitionResult, acquire_once, with_users
 from pluto_monitor.services.iq_recorder import recorder_from_config
 from pluto_monitor.services.local_radios import build_receivers, build_transmitter
 from pluto_monitor.ui.live_group_monitor import LiveGroupMonitor
@@ -73,7 +73,7 @@ def run_continuous(config_path: str = "configs/default.yaml") -> None:
             print(f"Saving IQ to {recorder.path}")
 
         live_monitor = LiveGroupMonitor(max_points=max_points)
-        acquisition_groups = {name: {"radio_ids": uris} for name, uris in groups.items()}
+        acquisition_groups = with_users(groups, config["clusters"]["groups"])
         print("Starting acquisition loop. Press Ctrl+C to stop.")
 
         while True:
