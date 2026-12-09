@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from pluto_monitor.config.loader import load_config
-from pluto_monitor.config.runtime import apply_overrides, split_overrides
+from pluto_monitor.config.runtime import apply_overrides, duration_of, split_overrides
 from pluto_monitor.dsp.modes import MODES
 from pluto_monitor.nodes.central_server import DistributedRxCoordinator
 from pluto_monitor.nodes.tx_node import LocalTxController
@@ -39,6 +40,8 @@ class DistributedService:
         self._operation = threading.Lock()
         self.state = "idle"
         self.error: str | None = None
+        self._timer: threading.Timer | None = None
+        self._ends_at: float | None = None
 
     def open(self) -> None:
         self.coordinator.start()
@@ -82,6 +85,27 @@ class DistributedService:
             with self.lock:
                 self.active_config = config
                 self.state = "running"
+                self._arm_timer(duration_of(config["app"]))
+
+    def _arm_timer(self, duration: float | None) -> None:
+        """Stop by itself after duration seconds, only if the same session still runs."""
+        self._ends_at = time.time() + duration if duration else None
+        if not duration:
+            return
+        session_id = self.coordinator.session_id
+
+        def finish() -> None:
+            with self.lock:
+                current = self.state == "running" and self.coordinator.session_id == session_id
+            if current:
+                try:
+                    self.stop(reason="duration_reached")
+                except Exception as exc:
+                    print(f"Automatic stop failed: {exc}")
+
+        self._timer = threading.Timer(duration, finish)
+        self._timer.daemon = True
+        self._timer.start()
 
     def _start(self, config: dict[str, Any]) -> None:
         timeout = float(config.get("runtime", {}).get("command_timeout_s", 30.0))
@@ -109,12 +133,15 @@ class DistributedService:
                 print(f"Could not stop receivers after a failed start: {exc}")
             raise
 
-    def stop(self) -> None:
+    def stop(self, reason: str = "stopped") -> None:
         with self._operation:
             with self.lock:
                 if self.state == "idle":
                     return
                 self.state = "stopping"
+                timer, self._timer, self._ends_at = self._timer, None, None
+            if timer is not None and timer is not threading.current_thread():
+                timer.cancel()
 
             errors = []
             try:
@@ -136,7 +163,7 @@ class DistributedService:
             except Exception as exc:
                 errors.append(f"RX: {exc}")
 
-            self.coordinator.end_session("stop_failed" if errors else "stopped")
+            self.coordinator.end_session("stop_failed" if errors else reason)
             with self.lock:
                 self.state = "error" if errors else "idle"
                 self.error = "; ".join(errors) or None
@@ -161,6 +188,8 @@ class DistributedService:
                 "tx": self.tx.status(),
                 "session_id": self.coordinator.session_id,
                 "session_log": self.coordinator.session_log_path,
+                "notes": self.active_config.get("app", {}).get("notes"),
+                "ends_at": self._ends_at if self.state == "running" else None,
             }
 
     def metrics(self) -> dict[str, Any] | None:

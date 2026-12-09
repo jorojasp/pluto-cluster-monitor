@@ -412,3 +412,51 @@ def test_iq_recorder_saves_captures_up_to_the_limit(tmp_path) -> None:
         assert np.array_equal(data["iq"], iq.astype(np.complex64))
         assert float(data["timestamp"]) == 1.0
     assert (recorder.path / "config.json").exists()
+
+
+# --- measurement protocol: notes and automatic stop -------------------------
+
+
+@pytest.mark.parametrize("bad", [{"duration_s": -1}, {"duration_s": 1e9}, {"notes": "x" * 2001}])
+def test_invalid_duration_or_notes_are_rejected(bad: dict) -> None:
+    config = {"app": {"mode": "SineWave", "update_period_s": 0.5}, "rf": {"sample_rate_hz": 1_000_000}}
+    with pytest.raises(ValueError):
+        apply_overrides(config, *split_overrides(bad))
+
+
+def test_session_stops_by_itself_after_the_duration(patched_service: AcquisitionService) -> None:
+    import json
+    import time
+    from pathlib import Path
+
+    patched_service.start({"duration_s": 0.1, "notes": " RX 40 cm from TX "})
+    status = patched_service.status()
+    assert status["notes"] == "RX 40 cm from TX"
+    assert status["ends_at"] is not None
+    path = Path(status["session_log"])
+    for _ in range(200):
+        if patched_service.get_status().state == "idle":
+            break
+        time.sleep(0.01)
+    assert patched_service.get_status().state == "idle"
+    assert patched_service.get_status().connected_radios == []
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["app"]["notes"] == "RX 40 cm from TX"
+    assert rows[0]["app"]["duration_s"] == 0.1
+    assert rows[-1]["type"] == "session_end"
+    assert rows[-1]["reason"] == "duration_reached"
+    patched_service.start({})  # a new session can follow
+    assert patched_service.status()["ends_at"] is None
+    patched_service.stop()
+
+
+def test_stop_before_the_duration_is_a_normal_stop(patched_service: AcquisitionService) -> None:
+    import json
+    from pathlib import Path
+
+    patched_service.start({"duration_s": 60})
+    path = Path(patched_service.status()["session_log"])
+    patched_service.stop()
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["reason"] == "stopped"
+    assert patched_service.status()["ends_at"] is None

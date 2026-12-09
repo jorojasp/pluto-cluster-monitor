@@ -1,0 +1,30 @@
+# Controlled-SNR measurement: TX-off baseline, then the TX gain in 3 dB steps,
+# for OFDM-16QAM and OFDM-QPSK. At 40 cm, TX -5 dB gave about 20 dB SNR, so
+# -5 .. -29 dB covers about 20 .. -4 dB SNR: the 16QAM threshold (~8-10 dB)
+# and the QPSK threshold (~4 dB) both fall inside. About 19 min in total.
+# Run with the web server already started:
+#   python scripts/run_sequence.py configs/sequences/gain_sweep.yaml --notes "..."
+# Radios must stay still during the whole sequence. Settings not given here
+# come from the server's configuration file (radios, frequency, rate).
+
+notes: "Fill in before each run (or use --notes): geometry, antenna orientation, height, room."
+pause_s: 2                 # silence between steps (TX is off between sessions)
+confirm_each_step: false   # true: wait for Enter before every step
+
+defaults:
+  rx_gain_db: 60
+  gap_us: 0
+  transmit_enabled: true
+  duration_s: 60
+
+steps:
+  - label: noise floor
+    mode: OFDM-16QAM
+    transmit_enabled: false
+    duration_s: 30
+  - label: OFDM-16QAM sweep
+    mode: OFDM-16QAM
+    tx_gain_db: [-5, -8, -11, -14, -17, -20, -23, -26, -29]
+  - label: OFDM-QPSK sweep
+    mode: OFDM-QPSK
+    tx_gain_db: [-5, -8, -11, -14, -17, -20, -23, -26, -29]

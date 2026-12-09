@@ -107,6 +107,30 @@ python scripts/run_web.py --config configs/default.yaml   # http://127.0.0.1:800
 
 Set `runtime.save_iq: true` to keep raw captures under `data/raw/` (local modes).
 
+## Measurement protocol
+
+Every session can carry **notes** (geometry, antennas, room) and a **duration**:
+fill in *Notes* and *Duration (s)* in the browser, or send `notes` and
+`duration_s` to `/api/start`. The notes are saved in the session's first log
+record and in the IQ folder's `config.json`. With a duration, the server stops
+the session by itself (`session_end` reason `duration_reached`), so the
+transmitter never keeps running unattended.
+
+For several sessions in a row, start the web server and run a sequence:
+
+```bash
+python scripts/run_sequence.py configs/sequences/gain_sweep.yaml
+python scripts/run_sequence.py configs/sequences/compare_techniques.yaml
+```
+
+A sequence lists steps with their settings and `duration_s`; a value given as a
+list (for example `tx_gain_db: [-5, -10, -15]`) becomes one step per value.
+The script prints the plan and waits for Enter, then starts each step after the
+previous one ended. With `confirm_each_step: true` it asks before every step
+(to move a radio, for example). Ctrl+C stops the running step. Each session's
+notes start with the sequence time and step, and the step list with session ids
+is written to `data/logs/sequence_<time>.json`.
+
 ## Measurement limits
 
 - Power is relative to IQ sample units, **not calibrated dBm**, and includes DC.
@@ -132,6 +156,7 @@ Set `runtime.save_iq: true` to keep raw captures under `data/raw/` (local modes)
 - `configs/`: local and distributed YAML configurations.
 - `scripts/`: setup, transfer, discovery and application entrypoints.
 - `tests/`: hardware-free Python regressions and frontend history checks.
+- `configs/sequences/`: measurement sequences for `scripts/run_sequence.py`.
 - `data/`: ignored runtime logs, captures and exports.
 
 ## Documentation

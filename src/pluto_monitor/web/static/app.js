@@ -154,6 +154,17 @@ async function loadConfigDefaults() {
   }
 }
 
+function sessionInfo(status) {
+  if (!status.session_id) return "No measurement session yet.";
+  let text = "Session: " + status.session_id + " · TX " + (status.tx?.state === "running" ? "on" : "off") + " · Metrics saved on server";
+  if (Number.isFinite(status.ends_at)) {
+    const left = Math.max(0, Math.ceil(status.ends_at - Date.now() / 1000));
+    text += " · stops by itself in " + left + " s";
+  }
+  if (status.notes) text += " · Notes: " + status.notes;
+  return text;
+}
+
 function collectOverrides() {
   const overrides = { mode: els.mode.value, transmit_enabled: document.getElementById("transmit_enabled").checked };
   for (const id of configFieldIds) {
@@ -162,6 +173,10 @@ function collectOverrides() {
       overrides[id] = Number(el.value);
     }
   }
+  const duration = document.getElementById("duration_s").value;
+  if (duration !== "") overrides.duration_s = Number(duration);
+  const notes = document.getElementById("notes").value.trim();
+  if (notes) overrides.notes = notes;
   return overrides;
 }
 
@@ -691,9 +706,7 @@ function connectWebSocket() {
     showError(requestError || status.error);
     renderConnectedRadios(status);
     renderGroups(metrics);
-    document.getElementById("session-info").textContent = status.session_id
-      ? "Session: " + status.session_id + " · TX " + (status.tx?.state === "running" ? "on" : "off") + " · Metrics saved on server"
-      : "No measurement session yet." ;
+    document.getElementById("session-info").textContent = sessionInfo(status);
 
     if (status.state === "running") {
       updateHistories(metrics);

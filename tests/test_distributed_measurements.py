@@ -77,6 +77,40 @@ class DistributedMeasurementsTest(unittest.TestCase):
                 service.coordinator.close()
 
 
+    def test_distributed_session_stops_by_itself_after_the_duration(self):
+        from pluto_monitor.web.server import DistributedService
+        cfg = {"network": {"metrics_host": "127.0.0.1", "metrics_port": 0,
+                          "receiver_nodes": [{"id": "rxpi1", "group": "A", "host": "localhost"}]},
+               "radio": {"serial": "fake"}, "app": {"mode": "SineWave", "update_period_s": 0.5},
+               "rf": dict(RF), "runtime": {}}
+        with tempfile.TemporaryDirectory() as directory:
+            cfg["runtime"]["log_dir"] = directory
+            with patch("pluto_monitor.web.server.load_config", return_value=cfg):
+                service = DistributedService("unused")
+            service.tx = Mock()
+            service.tx.status = Mock(return_value={"state": "idle"})
+            service.coordinator.start_receivers = Mock(return_value={"rxpi1": {"success": True}})
+            service.coordinator.stop_receivers = Mock(return_value={"rxpi1": {"success": True}})
+            try:
+                service.start({"duration_s": 0.1, "notes": "triangle"})
+                status = service.status()
+                self.assertEqual(status["notes"], "triangle")
+                self.assertIsNotNone(status["ends_at"])
+                path = Path(status["session_log"])
+                for _ in range(200):
+                    if service.state == "idle":
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(service.state, "idle")
+                service.tx.stop.assert_called()
+                rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual(rows[0]["app"]["notes"], "triangle")
+                self.assertEqual(rows[-1]["reason"], "duration_reached")
+                self.assertIsNone(service.status()["ends_at"])
+            finally:
+                service.coordinator.close()
+
+
     def test_session_records_each_measurement_with_sequence(self):
         with tempfile.TemporaryDirectory() as directory:
             cfg = {"network": {"metrics_host": "127.0.0.1", "metrics_port": 0,

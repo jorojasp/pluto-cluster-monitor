@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 from pluto_monitor.config.loader import load_config
-from pluto_monitor.config.runtime import apply_overrides, split_overrides
+from pluto_monitor.config.runtime import apply_overrides, duration_of, split_overrides
 from pluto_monitor.hardware.discovery import resolve_topology, validate_required_radios
 from pluto_monitor.hardware.factory import close_receivers
 from pluto_monitor.hardware.receiver import PlutoReceiver
@@ -135,6 +135,7 @@ class AcquisitionService:
         self._recorder = None
         self._session: Optional[SessionLog] = None
         self._sequence = 0
+        self._ends_at: Optional[float] = None  # wall-clock time of the automatic stop
 
     # ---- config -------------------------------------------------------
 
@@ -159,8 +160,12 @@ class AcquisitionService:
         with self._lock:
             status["tx"] = {"state": "running" if self._transmitter else "idle"}
             session = self._session
+            app = self._config.get("app", {}) if session else {}
+            ends_at = self._ends_at if self._state == "running" else None
         status["session_id"] = session.session_id if session else None
         status["session_log"] = session.path if session else None
+        status["notes"] = app.get("notes")
+        status["ends_at"] = ends_at
         return status
 
     def metrics(self) -> Optional[dict[str, Any]]:
@@ -221,6 +226,8 @@ class AcquisitionService:
                 }
                 self._mode = str(config["app"]["mode"])
                 self._latest_result = None
+                duration = duration_of(config["app"])
+                self._ends_at = time.time() + duration if duration else None
                 self._state = "running"
 
             self._stop_event.clear()
@@ -270,6 +277,23 @@ class AcquisitionService:
             self._thread = None
             self._mode = None
             self._latest_result = None
+            self._ends_at = None
+
+    def _finish(self, reason: str) -> None:
+        """Stop from the acquisition thread itself when the duration is over."""
+        with self._lock:
+            if self._state != "running":
+                return  # a Stop from the user is already in progress
+            self._state = "stopping"
+        self._cleanup_hardware()
+        with self._lock:
+            self._end_session(reason)
+            self._state = "idle"
+            self._error = None
+            self._thread = None
+            self._mode = None
+            self._latest_result = None
+            self._ends_at = None
 
     def _cleanup_hardware(self) -> None:
         with self._lock:
@@ -297,9 +321,14 @@ class AcquisitionService:
             resolved_groups, config.get("clusters", {}).get("groups")
         )
         update_period_s = float(config["app"]["update_period_s"])
+        duration = duration_of(config["app"])
+        deadline = time.monotonic() + duration if duration else None
 
         while not self._stop_event.is_set():
             t0 = time.monotonic()
+            if deadline is not None and t0 >= deadline:
+                self._finish("duration_reached")
+                return
             try:
                 result = acquire_once(
                     groups=acquisition_groups,
@@ -329,5 +358,7 @@ class AcquisitionService:
                         **_result_to_json(result, dict(self._radio_labels)),
                     })
 
-            elapsed = time.monotonic() - t0
-            self._stop_event.wait(max(0.0, update_period_s - elapsed))
+            wait = update_period_s - (time.monotonic() - t0)
+            if deadline is not None:
+                wait = min(wait, deadline - time.monotonic())
+            self._stop_event.wait(max(0.0, wait))

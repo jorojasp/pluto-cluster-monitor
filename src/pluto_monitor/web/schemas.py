@@ -26,3 +26,9 @@ class StartRequest(BaseModel):
     users: Optional[int] = None
     gap_us: Optional[int] = None
     update_period_s: Optional[float] = None
+    duration_s: Optional[float] = Field(
+        default=None, description="Stop by itself after this many seconds; 0 or null runs until Stop"
+    )
+    notes: Optional[str] = Field(
+        default=None, description="Free text saved in the session log, e.g. distances and antennas"
+    )

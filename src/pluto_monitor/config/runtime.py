@@ -7,7 +7,9 @@ from typing import Any
 
 from pluto_monitor.dsp.modes import get_mode
 
-APP_FIELDS = {"mode", "update_period_s", "transmit_enabled"}
+APP_FIELDS = {"mode", "update_period_s", "transmit_enabled", "duration_s", "notes"}
+MAX_DURATION_S = 24 * 3600
+MAX_NOTES = 2000
 RF_INT_FIELDS = {
     "center_frequency_hz", "sample_rate_hz", "samples_per_frame", "sps", "data_bits", "users",
     "gap_us",
@@ -34,6 +36,14 @@ def validate(config: dict[str, Any]) -> None:
     period = float(app["update_period_s"])
     if not math.isfinite(period) or period <= 0:
         raise ValueError("update_period_s must be > 0")
+    duration = app.get("duration_s")
+    if duration is not None and not (
+        math.isfinite(float(duration)) and 0 <= float(duration) <= MAX_DURATION_S
+    ):
+        raise ValueError(f"duration_s must be between 0 (no limit) and {MAX_DURATION_S}")
+    notes = app.get("notes")
+    if notes is not None and (not isinstance(notes, str) or len(notes) > MAX_NOTES):
+        raise ValueError(f"notes must be text of at most {MAX_NOTES} characters")
     for name, (low, high) in _LIMITS.items():
         if name in rf and not low <= float(rf[name]) <= high:
             raise ValueError(f"{name} must be between {low:g} and {high:g}")
@@ -52,6 +62,10 @@ def apply_overrides(
     result = copy.deepcopy(config)
     for key, value in (app or {}).items():
         if key in APP_FIELDS and value is not None:
+            if key == "duration_s":
+                value = float(value)
+            elif key == "notes":
+                value = str(value).strip()
             result["app"][key] = value
     for key, value in (rf or {}).items():
         if value is None:
@@ -62,6 +76,12 @@ def apply_overrides(
             result["rf"][key] = float(value)
     validate(result)
     return result
+
+
+def duration_of(app: dict[str, Any]) -> float | None:
+    """Seconds after which a session stops by itself, or None to run until Stop."""
+    duration = app.get("duration_s")
+    return float(duration) if duration else None
 
 
 def split_overrides(overrides: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:

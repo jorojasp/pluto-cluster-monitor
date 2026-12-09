@@ -1,0 +1,19 @@
+# Same geometry, one technique after another (as in the triangle test of 2026-12-09).
+#   python scripts/run_sequence.py configs/sequences/compare_techniques.yaml
+
+notes: "Fill in before each run: geometry (distances), antenna orientation, height, room."
+pause_s: 2
+confirm_each_step: false
+
+defaults:
+  rx_gain_db: 60
+  tx_gain_db: -5
+
+steps:
+  - label: noise floor
+    transmit_enabled: false
+    duration_s: 30
+  - label: techniques
+    transmit_enabled: true
+    mode: [TDMA-QPSK, TDMA-16QAM, OFDM-16QAM]
+    duration_s: 60
