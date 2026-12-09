@@ -173,6 +173,42 @@ def test_transmitter_never_exceeds_the_dac_range():
     assert np.sqrt(np.mean(np.abs(sent) ** 2)) > 3000
 
 
+def test_every_mode_is_sent_with_the_same_power_without_clipping():
+    from pluto_monitor.hardware.transmitter import TARGET_RMS, dac_codes
+    from pluto_monitor.dsp.modes import MODES
+
+    rf = {"sample_rate_hz": FS, "samples_per_frame": 4096, "data_bits": 4096, "users": 2, "sps": 4,
+          "tone_frequency_hz": 10_000, "gap_us": 0}
+    for name, mode in MODES.items():
+        codes, clipped = dac_codes(mode.build_waveform(rf))
+        rms = np.sqrt(np.mean(np.abs(codes.astype(complex)) ** 2))
+        assert clipped == 0, name  # the 10 dB back-off covers the default frames
+        assert 20 * np.log10(rms / TARGET_RMS) == pytest.approx(0, abs=0.01), name
+
+
+def test_a_gap_does_not_change_the_power_inside_the_frame():
+    from pluto_monitor.hardware.transmitter import TARGET_RMS, dac_codes
+
+    mode = get_mode("OFDM-16QAM")
+    rf = {"sample_rate_hz": FS, "samples_per_frame": 4096, "data_bits": 4096, "gap_us": 2000}
+    codes, _ = dac_codes(mode.build_waveform(rf))
+    frame = codes[: mode._frame(rf).samples].astype(complex)
+    assert 20 * np.log10(np.sqrt(np.mean(np.abs(frame) ** 2)) / TARGET_RMS) == pytest.approx(0, abs=0.01)
+    assert not np.any(codes[mode._frame(rf).samples:])
+
+
+def test_rare_peaks_are_clipped_sample_by_sample():
+    from pluto_monitor.hardware.transmitter import FULL_SCALE, TARGET_RMS, dac_codes
+
+    wave = np.ones(1000, dtype=complex)
+    wave[0] = 30.0  # far above the back-off
+    codes, clipped = dac_codes(wave)
+    assert clipped == pytest.approx(0.001)
+    assert abs(codes[0]) <= FULL_SCALE + 1
+    rms = np.sqrt(np.mean(np.abs(codes[1:].astype(complex)) ** 2))
+    assert rms < TARGET_RMS  # the other samples keep their scale (the peak set the RMS)
+
+
 def test_metrics_reach_the_dashboard_as_valid_json():
     import json
 

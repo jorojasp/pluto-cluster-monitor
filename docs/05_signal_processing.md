@@ -16,10 +16,19 @@ this selection; use recorded medians for the controlled comparisons.
 ## Transmission
 
 The transmitter converts waveforms to DAC code amplitudes before calling
-pyadi-iio. Target RMS is 8192 with a complex peak limit of 16384. This fixes the
-previous unit-amplitude data being truncated to zero or one integer code.
-Different modulation crest factors can cause the headroom limiter to reduce
-drive. Hardware TX gain remains a separate setting.
+pyadi-iio (`hardware/transmitter.py`, `dac_codes`). Every mode is sent with the
+same RMS, 10 dB below the complex full scale of 16384 (RMS about 5181 codes),
+measured over the active samples only, so silent gaps do not raise the power
+inside a frame. The 10 dB back-off covers the peak-to-average ratio of every
+OFDM, TDMA and OFDMA frame of the default settings (at most 9.9 dB); a rarer
+higher peak is clipped sample by sample, and the transmitter prints the clipped
+fraction. The TX gain therefore sets the same average power for every mode.
+
+Until 2026-12-09 the target RMS was 8192 and a waveform whose peak exceeded
+16384 was scaled down as a whole, so the sent power depended on its crest
+factor: OFDM-QPSK went out 0.86 dB below OFDM-16QAM, OFDMA-16QAM 0.65 dB below
+TDMA-16QAM, and single-carrier modes about 4 dB above OFDM. Measurements made
+before this change compare modes only through the measured SNR.
 
 ## SineWave
 

@@ -2,9 +2,10 @@
 
 ## Power and TX amplitude
 TX samples are expressed in DAC codes before passing them to pyadi-iio.
-Waveforms target an RMS amplitude of 8192, with a complex peak limit of 16384.
-This keeps average digital drive comparable between modulation modes while
-preserving headroom. Waveforms with a higher crest factor are reduced to fit.
+Every mode is sent with the same RMS, 10 dB below the complex full scale of
+16384, measured over the active samples; rare peaks above full scale are
+clipped sample by sample (details in
+[signal processing](05_signal_processing.md#transmission)).
 Invalid, empty and zero-power input is rejected.
 
 Received power remains 10*log10(mean(abs(IQ)**2)). It includes signal,
