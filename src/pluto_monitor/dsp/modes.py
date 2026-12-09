@@ -101,6 +101,15 @@ class SingleCarrierMode:
 MAX_OFDM_BITS = 16_384
 
 
+# Longest silence after a frame (OFDM) or superframe (TDMA), in microseconds.
+MAX_GAP_US = 100_000
+
+
+def gap_samples(rf: dict[str, Any]) -> int:
+    """Silence the transmitter adds after each frame: rf["gap_us"] (default 0)."""
+    return round(int(rf.get("gap_us", 0)) * float(rf["sample_rate_hz"]) / 1e6)
+
+
 @lru_cache(maxsize=8)
 def ofdm_frame(modulation: single_carrier.Modulation, data_bits: int) -> ofdm.OfdmFrame:
     return ofdm.OfdmFrame(modulation, data_bits)
@@ -123,27 +132,36 @@ class OfdmMode:
         _validate_ofdm_bits(rf)
 
     def build_waveform(self, rf: dict[str, Any]) -> np.ndarray:
-        return self._frame(rf).waveform()
+        gap = np.zeros(gap_samples(rf), dtype=np.complex64)
+        return np.concatenate([self._frame(rf).waveform(), gap])
 
     def capture_samples(self, rf: dict[str, Any]) -> int:
-        return max(int(rf["samples_per_frame"]), 2 * self._frame(rf).samples + 16)
+        period = self._frame(rf).samples + gap_samples(rf)
+        return max(int(rf["samples_per_frame"]), 2 * period + 16)
 
     def measure(self, iq: np.ndarray, rf: dict[str, Any], user: int = 1) -> dict[str, Any]:
-        return ofdm.analyze(self._frame(rf), iq, float(rf["sample_rate_hz"]))
+        frame = self._frame(rf)
+        return ofdm.analyze(
+            frame, iq, float(rf["sample_rate_hz"]), frame.samples + gap_samples(rf)
+        )
 
 
 def _validate_ofdm_bits(rf: dict[str, Any]) -> None:
     bits = int(rf["data_bits"])
     if bits % 8 or not 8 <= bits <= MAX_OFDM_BITS:
         raise ValueError(f"data_bits must be a multiple of 8 up to {MAX_OFDM_BITS} for OFDM")
+    if not 0 <= int(rf.get("gap_us", 0)) <= MAX_GAP_US:
+        raise ValueError(f"gap_us must be between 0 and {MAX_GAP_US}")
 
 
 DEFAULT_USERS = 2
 
 
 @lru_cache(maxsize=8)
-def tdma_frame(modulation: single_carrier.Modulation, data_bits: int, users: int) -> tdma.TdmaFrame:
-    return tdma.TdmaFrame(modulation, data_bits, users)
+def tdma_frame(
+    modulation: single_carrier.Modulation, data_bits: int, users: int, gap: int = 0
+) -> tdma.TdmaFrame:
+    return tdma.TdmaFrame(modulation, data_bits, users, gap)
 
 
 @dataclass(frozen=True)
@@ -160,7 +178,7 @@ class TdmaMode:
 
     def _frame(self, rf: dict[str, Any]) -> tdma.TdmaFrame:
         users = int(rf.get("users", DEFAULT_USERS))
-        return tdma_frame(self.modulation, int(rf["data_bits"]), users)
+        return tdma_frame(self.modulation, int(rf["data_bits"]), users, gap_samples(rf))
 
     def validate(self, rf: dict[str, Any]) -> None:
         _validate_ofdm_bits(rf)

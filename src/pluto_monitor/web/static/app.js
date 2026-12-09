@@ -41,6 +41,7 @@ const configFieldIds = [
   "tone_frequency_hz",
   "sps",
   "data_bits",
+  "gap_us",
   "update_period_s",
 ];
 
@@ -87,6 +88,7 @@ function updateModeFieldVisibility() {
   els.digitalFields.style.display = controls === "tone" ? "none" : "grid";
   // OFDM has no samples-per-symbol setting.
   document.getElementById("sps").parentElement.style.display = controls === "ofdm" ? "none" : "";
+  document.getElementById("gap-field").style.display = controls === "ofdm" ? "" : "none";
 }
 
 // Start stays disabled until the form holds the server configuration.
@@ -130,6 +132,7 @@ async function loadConfigDefaults() {
     document.getElementById("tone_frequency_hz").value = rf.tone_frequency_hz ?? "";
     document.getElementById("sps").value = rf.sps ?? "";
     document.getElementById("data_bits").value = rf.data_bits ?? "";
+    document.getElementById("gap_us").value = rf.gap_us ?? 0;
     document.getElementById("update_period_s").value = appCfg.update_period_s ?? "";
     if (Array.isArray(config.modes) && config.modes.length) {
       modeControls.clear();

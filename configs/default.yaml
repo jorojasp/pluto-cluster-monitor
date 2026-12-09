@@ -11,6 +11,7 @@ rf:
   tx_gain_db: -12
   sps: 2
   data_bits: 4096
+  gap_us: 0  # OFDM/TDMA: silence after each frame (superframe), e.g. 1000 to see packets in a spectrogram
   tone_frequency_hz: 10000
 
 clusters:

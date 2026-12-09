@@ -402,13 +402,16 @@ def demodulate(
     return result
 
 
-def analyze(frame: OfdmFrame, iq: np.ndarray, sample_rate_hz: float) -> dict[str, Any]:
+def analyze(
+    frame: OfdmFrame, iq: np.ndarray, sample_rate_hz: float, period_samples: int | None = None
+) -> dict[str, Any]:
     """Receive one frame.
 
     ber: hard decisions before FEC. ber_coded: payload after FEC. frame_ok: 1
     when the CRC matches, so its mean over frames is 1 - BLER. throughput_bps:
     payload rate of this frame, 0 when the CRC fails. csi_db, csi_phase and
-    snr_per_subcarrier_db follow `USED`.
+    snr_per_subcarrier_db follow `USED`. period_samples: how often the frame
+    repeats, when the transmitter adds a gap after it (default: frame length).
     """
     total, centered = prepare(iq)
     if centered is None:
@@ -417,4 +420,6 @@ def analyze(frame: OfdmFrame, iq: np.ndarray, sample_rate_hz: float) -> dict[str
     if found is None:
         return empty_result(total)
     start, cfo = found
-    return demodulate(frame, derotate(centered, cfo), start, cfo, total, sample_rate_hz)
+    return demodulate(
+        frame, derotate(centered, cfo), start, cfo, total, sample_rate_hz, period_samples
+    )

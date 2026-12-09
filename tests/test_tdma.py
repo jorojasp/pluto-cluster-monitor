@@ -220,3 +220,36 @@ def test_constellation_stays_out_of_session_logs(tmp_path):
     log.end()
     text = (tmp_path / f"session_{log.session_id}.jsonl").read_text()
     assert "constellation" not in text and '"snr_db": 10' in text
+
+
+# ---- silence after each frame (gap_us) --------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["OFDM-16QAM", "TDMA-QPSK"])
+def test_gap_after_frame_still_decodes(name):
+    rf = {"sample_rate_hz": FS, "samples_per_frame": 4096, "data_bits": 1024, "gap_us": 700}
+    mode = get_mode(name)
+    mode.validate(rf)
+    wave = mode.build_waveform(rf)
+    gap = 1400  # 700 us at 2 MS/s
+    assert np.all(wave[-gap:] == 0) and np.any(wave[-gap - 1] != 0)
+    plain = mode.build_waveform({**rf, "gap_us": 0})
+    assert wave.size == plain.size + gap
+    assert mode.capture_samples(rf) > mode.capture_samples({**rf, "gap_us": 0})
+    rng = np.random.default_rng(10)
+    for user in ((1, 2) if mode.multiuser else (1,)):
+        for _ in range(8):  # random capture positions, also starting inside the gap
+            iq = Channel(snr_db=25, cfo_hz=3000).receive(wave, mode.capture_samples(rf), FS, rng)
+            result = mode.measure(iq, rf, user)
+            assert result["frame_ok"] == 1
+            # The user gets its payload once per period, gap included.
+            assert result["throughput_bps"] == pytest.approx(1024 * FS / wave.size)
+
+
+def test_gap_limits():
+    rf = {"sample_rate_hz": FS, "samples_per_frame": 4096, "data_bits": 1024}
+    for bad in (-1, 100_001):
+        with pytest.raises(ValueError):
+            get_mode("OFDM-QPSK").validate({**rf, "gap_us": bad})
+    with pytest.raises(ValueError):
+        tdma.TdmaFrame(sc.QPSK, 1024, gap_samples=-5)

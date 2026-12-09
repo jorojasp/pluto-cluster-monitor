@@ -93,6 +93,12 @@ moved from one receiver to the other. Not yet a standardized test.
 - A few short interference bursts were seen with the transmitter on; none with it
   off.
 
+## Gap and spectrogram
+
+`rf.gap_us` puts silence after each superframe (the slots of one superframe stay
+back to back); `scripts/plot_spectrogram.py` marks every slot with its user and CRC
+result. See [Coded OFDM](11_ofdm.md#gap-and-spectrogram).
+
 ## Limits
 
 - Equal slots only; no weighting by channel quality yet.

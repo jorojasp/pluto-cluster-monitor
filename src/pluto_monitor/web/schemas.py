@@ -24,4 +24,5 @@ class StartRequest(BaseModel):
     sps: Optional[int] = None
     data_bits: Optional[int] = None
     users: Optional[int] = None
+    gap_us: Optional[int] = None
     update_period_s: Optional[float] = None

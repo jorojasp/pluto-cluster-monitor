@@ -10,6 +10,7 @@ from pluto_monitor.dsp.modes import get_mode
 APP_FIELDS = {"mode", "update_period_s", "transmit_enabled"}
 RF_INT_FIELDS = {
     "center_frequency_hz", "sample_rate_hz", "samples_per_frame", "sps", "data_bits", "users",
+    "gap_us",
 }
 RF_FLOAT_FIELDS = {"rx_gain_db", "tx_gain_db", "tone_frequency_hz"}
 
@@ -21,6 +22,7 @@ _LIMITS = {
     "sps": (1, 64),
     "data_bits": (1, 2**16),
     "users": (1, 8),
+    "gap_us": (0, 100_000),
     "rx_gain_db": (-3, 71),
     "tx_gain_db": (-89.75, 0),
 }

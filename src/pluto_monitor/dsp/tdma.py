@@ -27,15 +27,21 @@ MARGIN = 48
 
 @dataclass(frozen=True, eq=False)
 class TdmaFrame:
-    """Superframe with one equal slot per user; users are numbered from 1."""
+    """Superframe with one equal slot per user; users are numbered from 1.
+
+    gap_samples of silence follow every superframe (0: superframes back to back).
+    """
 
     modulation: Modulation
     data_bits: int
     users: int = 2
+    gap_samples: int = 0
 
     def __post_init__(self) -> None:
         if not 1 <= self.users <= MAX_USERS:
             raise ValueError(f"users must be between 1 and {MAX_USERS}")
+        if self.gap_samples < 0:
+            raise ValueError("gap_samples must not be negative")
 
     @cached_property
     def slots(self) -> tuple[ofdm.OfdmFrame, ...]:
@@ -53,15 +59,21 @@ class TdmaFrame:
         return self.users * self.slot_samples
 
     @property
+    def period(self) -> int:
+        """Samples from one superframe to the next, gap included."""
+        return self.samples + self.gap_samples
+
+    @property
     def capture_samples(self) -> int:
         """Any capture this long holds a complete slot of every user."""
-        return self.samples + self.slot_samples + 2 * MARGIN
+        return self.period + self.slot_samples + 2 * MARGIN
 
     def slot_start(self, user: int) -> int:
         return (user - 1) * self.slot_samples
 
     def waveform(self) -> np.ndarray:
-        return np.concatenate([slot.waveform() for slot in self.slots])
+        gap = np.zeros(self.gap_samples, dtype=np.complex64)
+        return np.concatenate([*(slot.waveform() for slot in self.slots), gap])
 
 
 def _lost(total: float, user: int, header_ok: float) -> dict[str, Any]:
@@ -100,9 +112,9 @@ def analyze(
     # Own preamble: same superframe position, wherever it fits in the capture.
     own = start + frame.slot_start(user) - frame.slot_start(seen)
     if own > last_start:
-        own -= frame.samples
+        own -= frame.period
     if own < 0:
-        own += frame.samples
+        own += frame.period
     if not 0 <= own <= last_start:
         return _lost(total, user, float("nan"))
 
@@ -118,7 +130,7 @@ def analyze(
         return _lost(total, user, 0.0)
     result = ofdm.demodulate(
         frame.slots[user - 1], corrected, start, cfo, total, sample_rate_hz,
-        period_samples=frame.samples,
+        period_samples=frame.period,
     )
     result.update(user=float(user), header_ok=1.0)
     return result

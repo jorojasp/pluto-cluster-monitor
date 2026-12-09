@@ -55,6 +55,24 @@ point, all frames pass from 4 dB (QPSK) and 10 dB (16QAM) per-sample SNR in AWGN
 In AWGN the receiver is about 0.9 dB from theory. Sixty frames cannot resolve BLER
 below about 5%.
 
+## Gap and spectrogram
+
+`rf.gap_us` (default 0, up to 100000) adds that much silence after every frame
+(TDMA: after every superframe), so packets are separated in time. Captures grow to
+hold two periods, and throughput counts the gap. It also exists in the dashboard
+for OFDM and TDMA modes.
+
+`scripts/plot_spectrogram.py` draws the spectrogram of recorded captures
+(`runtime.save_iq: true`): time against subcarrier, one row per receiving radio.
+It decodes every complete packet in the capture on its own and marks it with its
+CRC result (and, in TDMA, the user read from its header). Settings that show
+several packets at 1 MS/s: `gap_us: 1000`, `samples_per_frame: 20000`.
+
+```bash
+python scripts/plot_spectrogram.py                  # newest folder in data/raw
+python scripts/plot_spectrogram.py data/raw/iq_<time> --capture 40
+```
+
 ## Limits
 
 OFDM peaks (9-10 dB PAPR) make the transmitter reduce its average drive by about
