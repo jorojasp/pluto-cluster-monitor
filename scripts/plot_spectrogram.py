@@ -5,7 +5,7 @@ Needs raw captures: set runtime.save_iq: true, run the session, then
     python scripts/plot_spectrogram.py                 # newest recording in data/raw
     python scripts/plot_spectrogram.py data/raw/iq_20261205-101500 --capture 40
 One row per receiving radio. The FFT window is 64 samples, so every frequency bin is
-one OFDM subcarrier. Every complete packet (OFDM frame, or TDMA slot with its user)
+one OFDM subcarrier. Every complete packet (OFDM or OFDMA frame, or TDMA slot with its user)
 is decoded on its own and marked with its CRC result. Use rf.gap_us (e.g. 1000) so
 that packets are separated by silence; without a gap they follow back to back.
 """
@@ -47,15 +47,19 @@ def _decode_at(frame, centered, guess):
 
 
 def find_packets(mode, rf: dict, iq: np.ndarray) -> list[dict]:
-    """Every complete packet in the capture: start sample, user (TDMA), CRC result."""
+    """Every complete packet in the capture: start sample, user (TDMA, OFDMA), CRC result.
+
+    An OFDMA frame carries every user, so it gives one packet per user at the same start.
+    """
     fs = float(rf["sample_rate_hz"])
     total, centered = ofdm.prepare(iq)
     if centered is None:
         return []
-    tdma = mode.multiuser
     frame = mode._frame(rf)
+    tdma = hasattr(frame, "slots")
+    shared = hasattr(frame, "shares")  # OFDMA
     slot = frame.slots[0] if tdma else frame
-    period = frame.period if tdma else frame.samples + gap_samples(rf)
+    period = frame.period if tdma or shared else frame.samples + gap_samples(rf)
     first = ofdm.detect(centered, centered.size - slot.samples)
     if first is None:
         return []
@@ -65,6 +69,8 @@ def find_packets(mode, rf: dict, iq: np.ndarray) -> list[dict]:
             return []
         origin = first[0] - frame.slot_start(seen)
         offsets = [(u, frame.slot_start(u)) for u in range(1, frame.users + 1)]
+    elif shared:
+        origin, offsets = first[0], [(u, 0) for u in range(1, frame.users + 1)]
     else:
         origin, offsets = first[0], [(None, 0)]
     packets = []
@@ -77,7 +83,7 @@ def find_packets(mode, rf: dict, iq: np.ndarray) -> list[dict]:
             packet = {"start": guess, "user": user, "ok": None}
             if decoded is not None:
                 corrected, cfo = decoded
-                this = frame.slots[user - 1] if tdma else frame
+                this = frame.slots[user - 1] if tdma else frame.share(user) if shared else frame
                 if tdma and ofdm.read_header(corrected, start) != user:
                     packet.update(start=start, ok=False)
                 else:
@@ -103,7 +109,7 @@ def plot(config: dict, radios: dict[str, list[dict]], capture: int | None, out: 
     mode = get_mode(config["app"]["mode"])
     rf = config["rf"]
     if mode.controls != "ofdm":
-        raise SystemExit(f"{mode.name} is not an OFDM or TDMA mode")
+        raise SystemExit(f"{mode.name} is not an OFDM, TDMA or OFDMA mode")
     fs = float(rf["sample_rate_hz"])
     spacing = fs / ofdm.N_FFT
     figure, axes = plt.subplots(len(radios), 1, figsize=(11, 3.4 * len(radios) + 0.6),
@@ -123,13 +129,15 @@ def plot(config: dict, radios: dict[str, list[dict]], capture: int | None, out: 
                                shading="nearest")
         packets = find_packets(mode, rf, iq)
         found.append(packets)
-        for p in packets:
-            x = p["start"] / fs * 1e3
-            color = {True: PASS, False: FAIL, None: LOST}[p["ok"]]
+        # OFDMA: the packets of all users share one frame start, so one marker per start.
+        for start in sorted({p["start"] for p in packets}):
+            here = [p for p in packets if p["start"] == start]
+            x = start / fs * 1e3
+            states = [p["ok"] for p in here]
+            worst = None if None in states else all(states)
+            color = {True: PASS, False: FAIL, None: LOST}[worst]
             axis.axvline(x, color=color, lw=1.6)
-            text = STATE[p["ok"]]
-            if p["user"] is not None:
-                text = f"user {p['user']}: {text}"
+            text = ", ".join((f"user {p['user']}: " if p["user"] is not None else "") + STATE[p["ok"]] for p in here)
             axis.text(x, 33.5, text, rotation=0, fontsize=8, color=INK, ha="left", va="bottom",
                       bbox=dict(boxstyle="square,pad=0.15", fc=BG, ec=color, lw=1))
         axis.set_ylim(-32.5, 32)
@@ -147,7 +155,7 @@ def plot(config: dict, radios: dict[str, list[dict]], capture: int | None, out: 
     gap = int(rf.get("gap_us", 0))
     figure.suptitle(
         f"{mode.name} spectrogram, {rf['center_frequency_hz'] / 1e6:g} MHz, {fs / 1e6:g} MS/s, "
-        f"gap {gap} µs after each {'superframe' if mode.multiuser else 'frame'}{note}",
+        f"gap {gap} µs after each {'superframe' if hasattr(mode._frame(rf), 'slots') else 'frame'}{note}",
         x=0.01, ha="left", color=INK)
     figure.tight_layout()
     out.parent.mkdir(parents=True, exist_ok=True)

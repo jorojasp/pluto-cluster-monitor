@@ -553,6 +553,8 @@ function summarizeUsers() {
     snr: median(finite(entry.frames, "snr")),
     ber: mean(finite(entry.frames, "ber")),
     berCoded: mean(finite(entry.frames, "ber_coded")),
+    // TDMA slots carry a header with the user number; OFDMA frames have none.
+    hasHeader: entry.frames.some((f) => Number.isFinite(f.header_ok)),
   }));
   const rates = users.map((u) => u.throughput);
   return {
@@ -563,7 +565,7 @@ function summarizeUsers() {
   };
 }
 
-const STATE_LABELS = { ok: "CRC ok", crc: "CRC failed", unidentified: "slot not identified", missed: "no slot" };
+const STATE_LABELS = { ok: "CRC ok", crc: "CRC failed", unidentified: "slot not identified", missed: "not detected" };
 
 function formatRate(bps) {
   if (!Number.isFinite(bps)) return "—";
@@ -584,7 +586,8 @@ function renderUsers() {
   els.superframe.innerHTML = summary.users.map((u) => {
     const color = colorForUser("User " + u.user);
     const chips = u.radios.map((r) => `<span class="state ${r.state}" title="${escapeHtml(r.group + " · " + r.radio)}">${STATE_LABELS[r.state]}</span>`).join("");
-    return `<div class="slot" style="border-color:${color};background:${color}22"><strong style="color:${color}">Slot ${u.user} · User ${u.user}</strong>${chips}</div>`;
+    const label = u.hasHeader ? `Slot ${u.user} · User ${u.user}` : `User ${u.user} · own subcarriers`;
+    return `<div class="slot" style="border-color:${color};background:${color}22"><strong style="color:${color}">${label}</strong>${chips}</div>`;
   }).join("");
 
   els.userKpis.innerHTML = `
@@ -607,7 +610,7 @@ function renderUsers() {
           <dt>Median SNR</dt><dd>${Number.isFinite(u.snr) ? u.snr.toFixed(1) + " dB" : "—"}</dd>
           <dt>BER before FEC</dt><dd>${formatBer(u.ber)}</dd>
           <dt>BER after FEC</dt><dd>${formatBer(u.berCoded)}</dd>
-          <dt>Slot identified</dt><dd>${Math.round(100 * u.slotRate)}%</dd>
+          ${u.hasHeader ? `<dt>Slot identified</dt><dd>${Math.round(100 * u.slotRate)}%</dd>` : ""}
         </dl>
       </div>`;
   }).join("");

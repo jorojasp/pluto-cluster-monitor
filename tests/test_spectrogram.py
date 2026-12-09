@@ -47,3 +47,13 @@ def test_weak_radio_shows_failed_packets(tmp_path):
     strong, weak = plot_spectrogram.plot(config, radios, 0, tmp_path / "s.png")
     assert all(p["ok"] for p in strong)
     assert not any(p["ok"] for p in weak)
+
+
+def test_ofdma_frames_carry_every_user_at_the_same_start(tmp_path):
+    config, radios = plot_spectrogram.load(record(tmp_path, "OFDMA-QPSK", [25], 1000))
+    (packets,) = plot_spectrogram.plot(config, radios, None, tmp_path / "s.png")
+    starts = sorted({p["start"] for p in packets})
+    assert len(starts) >= 2 and np.diff(starts).min() > 300
+    for start in starts:
+        here = [p for p in packets if p["start"] == start]
+        assert sorted(p["user"] for p in here) == [1, 2] and all(p["ok"] for p in here)

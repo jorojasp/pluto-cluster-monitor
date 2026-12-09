@@ -6,7 +6,7 @@ the air (first runs, see [Over the air](#over-the-air)).
 
 One transmitter serves several users (2 by default) in turn: the downlink case of
 Reifert et al. (SPAWC 2024), where the private messages are sent in orthogonal time
-slots. It is the reference for OFDMA, NOMA and rate splitting.
+slots. It is the reference for [OFDMA](13_ofdma.md), NOMA and rate splitting.
 
 ## Superframe
 

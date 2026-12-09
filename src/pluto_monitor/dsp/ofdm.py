@@ -4,7 +4,8 @@ Frame: short training field (STF), long training field (LTF) and data symbols.
 64 subcarriers, 16-sample cyclic prefix, 48 data and 4 pilot subcarriers, null
 DC. The payload is fixed and known, so BER is measured before and after FEC.
 A frame addressed to a user (TDMA slot) adds one header symbol after the
-preamble that carries the user number.
+preamble that carries the user number. An OFDMA share (dsp/ofdma.py) decodes
+only some data subcarriers (`data_columns`).
 """
 from __future__ import annotations
 
@@ -93,6 +94,17 @@ def header_symbol(user: int) -> np.ndarray:
 assert header_symbol(1).size == DATA.size
 
 
+def pilot_values(symbols: int, header_symbols: int = 0) -> np.ndarray:
+    """Pilot values (symbol, pilot) with a pseudo-random sign per symbol.
+
+    A header symbol always has sign +1, so it can be read before the receiver
+    knows which frame it belongs to.
+    """
+    signs = 1.0 - 2.0 * np.random.default_rng(127).integers(0, 2, symbols)
+    signs[:header_symbols] = 1.0
+    return signs[:, None] * _PILOT_VALUES
+
+
 @dataclass(frozen=True, eq=False)
 class OfdmFrame:
     """Everything both ends know about a frame.
@@ -125,6 +137,11 @@ class OfdmFrame:
         return 1 if self.user else 0
 
     @property
+    def data_columns(self) -> np.ndarray:
+        """Data subcarriers this frame decodes, as indices into DATA (all of them)."""
+        return np.arange(DATA.size)
+
+    @property
     def data_symbols(self) -> int:
         coded = fec.coded_length(self.data_bits + fec.CRC_BITS)
         return -(-coded // self.bits_per_symbol)
@@ -154,14 +171,7 @@ class OfdmFrame:
 
     @cached_property
     def pilots(self) -> np.ndarray:
-        """Pilot values (symbol, pilot) with a pseudo-random sign per symbol.
-
-        The header symbol always has sign +1, so it can be read before the
-        receiver knows which frame it belongs to.
-        """
-        signs = 1.0 - 2.0 * np.random.default_rng(127).integers(0, 2, self.symbols)
-        signs[: self.header_symbols] = 1.0
-        return signs[:, None] * _PILOT_VALUES
+        return pilot_values(self.symbols, self.header_symbols)
 
     @cached_property
     def data(self) -> np.ndarray:
@@ -366,10 +376,14 @@ def demodulate(
     error = grid - channel * frame.grid
     wanted = np.abs(channel) ** 2
     noise_k = np.mean(np.abs(error) ** 2, axis=0)
-    snr = float(wanted.mean() / max(noise_k.mean(), EPS))
+    # SNR over the subcarriers this frame decodes: all used ones for a whole
+    # OFDM frame, only the own data subcarriers for an OFDMA share.
+    own = (np.arange(USED.size) if frame.data_columns.size == DATA.size
+           else _DATA_IN_USED[frame.data_columns])
+    snr = float(wanted[own].mean() / max(noise_k[own].mean(), EPS))
     # The receiver itself only uses the preamble noise estimate.
-    data_channel = channel[_DATA_IN_USED]
-    received = grid[frame.header_symbols :, _DATA_IN_USED]
+    data_channel = channel[_DATA_IN_USED[frame.data_columns]]
+    received = grid[frame.header_symbols :, _DATA_IN_USED[frame.data_columns]]
     equalized = received / np.where(np.abs(data_channel) > EPS, data_channel, EPS)
     variance = noise / np.maximum(np.abs(data_channel) ** 2, EPS)
     llr = soft_bits(

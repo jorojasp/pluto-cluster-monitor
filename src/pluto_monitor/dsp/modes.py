@@ -15,7 +15,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from pluto_monitor.dsp import ofdm, single_carrier, tdma
+from pluto_monitor.dsp import ofdm, ofdma, single_carrier, tdma
 from pluto_monitor.dsp.sinewave import build_tone, compute_sinewave_detailed_metrics
 
 
@@ -196,6 +196,43 @@ class TdmaMode:
         return tdma.analyze(self._frame(rf), iq, float(rf["sample_rate_hz"]), user)
 
 
+@lru_cache(maxsize=8)
+def ofdma_frame(
+    modulation: single_carrier.Modulation, data_bits: int, users: int, gap: int = 0
+) -> ofdma.OfdmaFrame:
+    return ofdma.OfdmaFrame(modulation, data_bits, users, "blocks", gap)
+
+
+@dataclass(frozen=True)
+class OfdmaMode:
+    """Downlink OFDMA: each of rf["users"] users (default 2) gets an equal block of subcarriers."""
+
+    modulation: single_carrier.Modulation
+    controls: str = "ofdm"
+    multiuser: bool = True
+
+    @property
+    def name(self) -> str:
+        return f"OFDMA-{self.modulation.name}"
+
+    def _frame(self, rf: dict[str, Any]) -> ofdma.OfdmaFrame:
+        users = int(rf.get("users", DEFAULT_USERS))
+        return ofdma_frame(self.modulation, int(rf["data_bits"]), users, gap_samples(rf))
+
+    def validate(self, rf: dict[str, Any]) -> None:
+        _validate_ofdm_bits(rf)
+        ofdma.allocate(int(rf.get("users", DEFAULT_USERS)))
+
+    def build_waveform(self, rf: dict[str, Any]) -> np.ndarray:
+        return self._frame(rf).waveform()
+
+    def capture_samples(self, rf: dict[str, Any]) -> int:
+        return max(int(rf["samples_per_frame"]), self._frame(rf).capture_samples)
+
+    def measure(self, iq: np.ndarray, rf: dict[str, Any], user: int = 1) -> dict[str, Any]:
+        return ofdma.analyze(self._frame(rf), iq, float(rf["sample_rate_hz"]), user)
+
+
 MODES: dict[str, Mode] = {
     mode.name: mode
     for mode in (
@@ -207,6 +244,8 @@ MODES: dict[str, Mode] = {
         OfdmMode(single_carrier.QAM16),
         TdmaMode(single_carrier.QPSK),
         TdmaMode(single_carrier.QAM16),
+        OfdmaMode(single_carrier.QPSK),
+        OfdmaMode(single_carrier.QAM16),
     )
 }
 
